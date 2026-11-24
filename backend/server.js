@@ -4,6 +4,14 @@ import multer from "multer";
 import { generate, checkLlmHealth } from "./services/llm.js";
 import { extractPdf } from "./services/pdf.js";
 import { extractSyllabusStructure } from "./services/syllabusStructure.js";
+import {
+  registerDevice,
+  heartbeat,
+  getDeviceStatus,
+  createCommand,
+  getPendingCommands,
+  acknowledgeCommand,
+} from "./services/robot.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -15,7 +23,7 @@ const upload = multer({
 });
 
 app.use(cors({ origin: FRONTEND_URL, credentials: false }));
-app.use(express.json());
+app.use(express.json({ limit: "10kb" }));
 
 // Temporary in-memory storage for Stage 1 only.
 const store = {
@@ -219,6 +227,59 @@ app.use((err, req, res, next) => {
     return sendError(res, 413, "file_too_large");
   }
   return sendError(res, 500, "internal_error");
+});
+
+app.post("/api/robot/register", (req, res) => {
+  try {
+    const result = registerDevice(req.body?.deviceId);
+    res.status(201).json(result);
+  } catch (error) {
+    return sendError(res, 400, error.message || "invalid_request");
+  }
+});
+
+app.post("/api/robot/heartbeat", (req, res) => {
+  const deviceId = req.body?.deviceId;
+  const secret = req.headers["x-device-secret"];
+  if (!heartbeat(deviceId, secret)) {
+    return sendError(res, 401, "invalid_device_credentials");
+  }
+  res.json({ status: "ok", deviceId });
+});
+
+app.get("/api/robot/status/:deviceId", (req, res) => {
+  const status = getDeviceStatus(req.params.deviceId);
+  if (!status) return sendError(res, 404, "device_not_found");
+  res.json(status);
+});
+
+app.post("/api/robot/command", (req, res) => {
+  const deviceId = req.body?.deviceId;
+  const command = req.body?.command;
+  try {
+    const result = createCommand(deviceId, command);
+    res.status(201).json(result);
+  } catch (error) {
+    if (error.message === "device_not_found") return sendError(res, 404, "device_not_found");
+    if (error.message === "invalid_command") return sendError(res, 400, "invalid_command");
+    return sendError(res, 400, "invalid_request");
+  }
+});
+
+app.get("/api/robot/commands", (req, res) => {
+  const deviceId = req.query.deviceId;
+  const secret = req.headers["x-device-secret"];
+  const pending = getPendingCommands(deviceId, secret);
+  if (pending === null) return sendError(res, 401, "invalid_device_credentials");
+  res.json({ commands: pending });
+});
+
+app.post("/api/robot/commands/:id/ack", (req, res) => {
+  const deviceId = req.body?.deviceId;
+  const secret = req.headers["x-device-secret"];
+  const ok = acknowledgeCommand(req.params.id, deviceId, secret);
+  if (!ok) return sendError(res, 400, "command_ack_failed");
+  res.json({ status: "acknowledged" });
 });
 
 app.listen(PORT, () => {

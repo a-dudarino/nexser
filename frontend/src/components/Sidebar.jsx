@@ -5,6 +5,7 @@ export default function Sidebar({ active, onSelect, theme, onToggleTheme, open, 
     { id: "planner", label: "Study Planner" },
     { id: "tutor", label: "AI Tutor" },
     { id: "progress", label: "Progress" },
+    { id: "expression", label: "Expression Mirror" },
   ];
 
   return (

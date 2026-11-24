@@ -5,7 +5,7 @@ import Overview from "./pages/Overview";
 import Syllabus from "./pages/Syllabus";
 import Planner from "./pages/Planner";
 import Tutor from "./pages/Tutor";
-import Progress from "./pages/Progress";
+import ExpressionMirror from "./pages/ExpressionMirror";
 import "./index.css";
 
 const PAGES = {
@@ -14,6 +14,7 @@ const PAGES = {
   planner: Planner,
   tutor: Tutor,
   progress: Progress,
+  expression: ExpressionMirror,
 };
 
 export default function App() {

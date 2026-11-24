@@ -1,0 +1,21 @@
+{
+  "model": "fer-mutfur2024-cnn",
+  "version": "0.0.0-untrained",
+  "status": "not-trained",
+  "input": {
+    "shape": [1, 48, 48, 1],
+    "color": "grayscale",
+    "normalization": "pixel values divided by 255"
+  },
+  "classes": [
+    "angry",
+    "disgust",
+    "fear",
+    "happy",
+    "neutral",
+    "sad",
+    "surprise"
+  ],
+  "expectedFiles": ["model.json", "group1-shard1of1.bin"],
+  "notes": "Model weights are not included yet. Train and convert before use."
+}
