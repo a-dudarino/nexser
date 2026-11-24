@@ -1,6 +1,8 @@
 import express from "express";
 import cors from "cors";
 import multer from "multer";
+import { generate, checkLlmHealth } from "./services/llm.js";
+import { extractPdf } from "./services/pdf.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -51,33 +53,83 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-app.post("/api/tutor", (req, res) => {
+const SYSTEM_PROMPTS = {
+  study:
+    "You are NEXSER in Study Mode, a patient and effective study coach. Explain concepts at the student's level, break difficult topics into clear steps, and use hints and questions to encourage understanding. Generate practice questions when asked. Check answers and explain mistakes constructively. Never claim to know the student's syllabus or textbook unless that material is explicitly provided. If material is missing, say so and ask for it.",
+  chat:
+    "You are NEXSER in Chat Mode, a flexible learning assistant. Support natural conversation, explain ideas, answer questions, and brainstorm. Avoid forcing every conversation into a lesson structure. Maintain a natural, helpful tone.",
+};
+
+app.get("/api/llm/health", async (req, res) => {
+  const result = await checkLlmHealth();
+  res.status(result.ok ? 200 : 503).json(result);
+});
+
+app.post("/api/tutor", async (req, res) => {
   const details = validateTutor(req.body || {});
   if (details.length) return sendError(res, 400, "invalid_request", details);
 
-  res.json({
-    reply: "Tutor responses are not implemented yet. This is a Stage 1 placeholder.",
-    mode: req.body.mode,
-    timestamp: new Date().toISOString(),
-  });
+  try {
+    const reply = await generate({
+      system: SYSTEM_PROMPTS[req.body.mode],
+      messages: [{ role: "user", content: req.body.message }],
+      temperature: req.body.mode === "study" ? 0.3 : 0.6,
+      maxTokens: 700,
+    });
+    res.json({
+      reply,
+      mode: req.body.mode,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    if (error.message === "ollama_timeout") {
+      return sendError(res, 504, "llm_timeout");
+    }
+    if (error.message === "ollama_malformed_response") {
+      return sendError(res, 502, "llm_malformed_response");
+    }
+    return sendError(res, 503, "llm_unavailable");
+  }
 });
 
-app.post("/api/syllabus/upload", upload.single("file"), (req, res) => {
+app.post("/api/syllabus/upload", upload.single("file"), async (req, res) => {
   if (!req.file) {
     return sendError(res, 400, "invalid_request", ["file is required"]);
   }
-  const allowed = ["application/pdf", "text/plain", "text/markdown"];
-  if (!allowed.includes(req.file.mimetype)) {
+  if (req.file.mimetype !== "application/pdf") {
     return sendError(res, 400, "invalid_request", ["unsupported file type"]);
   }
 
-  const syllabus = {
-    syllabusId: `syllabus-${Date.now()}`,
-    title: req.file.originalname,
-    topics: [],
-  };
-  store.syllabus = syllabus;
-  res.json(syllabus);
+  try {
+    const extracted = await extractPdf(req.file.buffer);
+    const syllabus = {
+      syllabusId: `syllabus-${Date.now()}`,
+      title: req.file.originalname,
+      pageCount: extracted.pageCount,
+      charCount: extracted.charCount,
+      topics: [],
+      text: extracted.text,
+      pages: extracted.pages,
+    };
+    store.syllabus = syllabus;
+    res.json({
+      syllabusId: syllabus.syllabusId,
+      title: syllabus.title,
+      pageCount: syllabus.pageCount,
+      charCount: syllabus.charCount,
+      topics: syllabus.topics,
+    });
+  } catch (error) {
+    if (error.message === "no_extractable_text") {
+      return sendError(res, 422, "no_extractable_text", [
+        "OCR is not supported yet; the PDF contains no extractable text",
+      ]);
+    }
+    if (error.message === "password_protected_pdf") {
+      return sendError(res, 400, "password_protected_pdf");
+    }
+    return sendError(res, 400, "invalid_pdf");
+  }
 });
 
 app.get("/api/profile", (req, res) => {
@@ -101,9 +153,18 @@ app.put("/api/profile", (req, res) => {
 });
 
 app.get("/api/context", (req, res) => {
+  const syllabus = store.syllabus
+    ? {
+        syllabusId: store.syllabus.syllabusId,
+        title: store.syllabus.title,
+        pageCount: store.syllabus.pageCount,
+        charCount: store.syllabus.charCount,
+        topics: store.syllabus.topics,
+      }
+    : null;
   res.json({
     profile: store.profile,
-    syllabus: store.syllabus,
+    syllabus,
     materials: store.materials,
   });
 });
