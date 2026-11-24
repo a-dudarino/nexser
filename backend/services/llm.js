@@ -1,8 +1,8 @@
 const OLLAMA_BASE_URL = process.env.OLLAMA_BASE_URL || "http://localhost:11434";
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
-const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 60000);
+const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 120000);
 
-export async function generate({ system, messages = [], temperature = 0.4, maxTokens = 700 } = {}) {
+export async function generate({ system, messages = [], temperature = 0.4, maxTokens = 700, format = undefined } = {}) {
   const provider = (process.env.LLM_PROVIDER || "ollama").toLowerCase();
 
   if (provider === "ollama") {
@@ -16,6 +16,7 @@ export async function generate({ system, messages = [], temperature = 0.4, maxTo
         body: JSON.stringify({
           model: OLLAMA_MODEL,
           stream: false,
+          format,
           messages: [{ role: "system", content: system }, ...messages],
           options: { temperature, num_predict: maxTokens },
         }),

@@ -133,11 +133,17 @@ app.post("/api/syllabus/upload", upload.single("file"), async (req, res) => {
   }
 });
 
+let syllabusExtractionInProgress = false;
+
 app.post("/api/syllabus/extract", async (req, res) => {
+  if (syllabusExtractionInProgress) {
+    return sendError(res, 409, "extraction_in_progress");
+  }
   if (!store.syllabus || !store.syllabus.text) {
     return sendError(res, 404, "syllabus_not_found");
   }
 
+  syllabusExtractionInProgress = true;
   try {
     const structure = await extractSyllabusStructure({
       text: store.syllabus.text,
@@ -152,6 +158,7 @@ app.post("/api/syllabus/extract", async (req, res) => {
       structure,
     });
   } catch (error) {
+    console.error("Syllabus extraction failed:", error?.message || error);
     if (error.message === "no_syllabus_text") {
       return sendError(res, 400, "no_syllabus_text");
     }
@@ -165,6 +172,8 @@ app.post("/api/syllabus/extract", async (req, res) => {
       return sendError(res, 502, "llm_malformed_response");
     }
     return sendError(res, 503, "llm_unavailable");
+  } finally {
+    syllabusExtractionInProgress = false;
   }
 });
 

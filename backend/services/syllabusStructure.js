@@ -230,14 +230,23 @@ export async function extractSyllabusStructure({ text, pages }) {
 
     const raw = await generate({
       system:
-        "You extract syllabus structure. Return ONLY valid JSON with this shape: {\"subjects\":[{\"name\":\"\",\"pages\":[1],\"confidence\":\"high|medium|low\",\"status\":\"extracted|needs_review\",\"chapters\":[{\"name\":\"\",\"pages\":[1],\"confidence\":\"high|medium|low\",\"status\":\"extracted|needs_review\",\"topics\":[{\"name\":\"\",\"pages\":[1],\"confidence\":\"high|medium|low\",\"status\":\"extracted|needs_review\",\"subtopics\":[\"string\"]}]}]}]}. Do not invent missing sections. Mark unclear sections as needs_review. Do not include markdown.",
+        "Return ONLY valid JSON. No markdown, no comments, no text before or after. Schema: {\"subjects\":[{\"name\":\"string\",\"pages\":[1],\"confidence\":\"high|medium|low\",\"status\":\"extracted|needs_review\",\"chapters\":[{\"name\":\"string\",\"pages\":[1],\"confidence\":\"high|medium|low\",\"status\":\"extracted|needs_review\",\"topics\":[{\"name\":\"string\",\"pages\":[1],\"confidence\":\"high|medium|low\",\"status\":\"extracted|needs_review\",\"subtopics\":[\"string\"]}]}]}]}. Use empty arrays when information is unavailable. Do not invent subjects, chapters, topics, or subtopics. Mark unclear items as needs_review.",
       messages: [{ role: "user", content: chunkText }],
       temperature: 0.1,
-      maxTokens: 1200,
+      maxTokens: 600,
+      format: "json",
     });
 
-    const parsed = validateStructure(JSON.parse(stripJsonFence(raw)));
-    structures.push(parsed);
+    let parsed;
+    try {
+      parsed = JSON.parse(stripJsonFence(raw));
+    } catch {
+      console.error("Syllabus structure JSON parse failed:", String(raw).slice(0, 500));
+      throw new Error("invalid_structure_json");
+    }
+
+    const validated = validateStructure(parsed);
+    structures.push(validated);
   }
 
   const merged = mergeStructures(structures);
