@@ -3,6 +3,7 @@ import cors from "cors";
 import multer from "multer";
 import { generate, checkLlmHealth } from "./services/llm.js";
 import { extractPdf } from "./services/pdf.js";
+import { extractSyllabusStructure } from "./services/syllabusStructure.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -129,6 +130,41 @@ app.post("/api/syllabus/upload", upload.single("file"), async (req, res) => {
       return sendError(res, 400, "password_protected_pdf");
     }
     return sendError(res, 400, "invalid_pdf");
+  }
+});
+
+app.post("/api/syllabus/extract", async (req, res) => {
+  if (!store.syllabus || !store.syllabus.text) {
+    return sendError(res, 404, "syllabus_not_found");
+  }
+
+  try {
+    const structure = await extractSyllabusStructure({
+      text: store.syllabus.text,
+      pages: store.syllabus.pages,
+    });
+    store.syllabus.structure = structure;
+    store.syllabus.reviewStatus = "pending_review";
+    res.json({
+      syllabusId: store.syllabus.syllabusId,
+      title: store.syllabus.title,
+      reviewStatus: store.syllabus.reviewStatus,
+      structure,
+    });
+  } catch (error) {
+    if (error.message === "no_syllabus_text") {
+      return sendError(res, 400, "no_syllabus_text");
+    }
+    if (error.message === "invalid_structure_json") {
+      return sendError(res, 502, "invalid_structure_json");
+    }
+    if (error.message === "ollama_timeout") {
+      return sendError(res, 504, "llm_timeout");
+    }
+    if (error.message === "ollama_malformed_response") {
+      return sendError(res, 502, "llm_malformed_response");
+    }
+    return sendError(res, 503, "llm_unavailable");
   }
 });
 

@@ -10,9 +10,9 @@ export async function extractPdf(buffer) {
       pageNumber: page.num,
       text: page.text || "",
     }));
-    const text = textResult.text || "";
+    const text = pages.map((page) => page.text).join("\n\n");
 
-    if (text.trim().length === 0) {
+    if (pages.every((page) => page.text.trim().length === 0)) {
       throw new Error("no_extractable_text");
     }
 
