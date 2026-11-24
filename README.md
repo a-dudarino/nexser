@@ -62,3 +62,13 @@ npm run dev
 - No secrets in frontend (`VITE_API_URL` is public by design)
 - Existing `mood-mirror-llm/` untouched
 - `PORT` is provided by Render automatically — do not set it manually
+## API (Stage 1)
+
+- `GET /api/health` -> `{ status, service, timestamp }`
+- `POST /api/tutor` -> `{ reply, mode, timestamp }` (placeholder response)
+- `POST /api/syllabus/upload` (multipart `file`) -> `{ syllabusId, title, topics }`
+- `GET /api/profile` -> `{ profile }`
+- `PUT /api/profile` -> `{ profile }`
+- `GET /api/context` -> `{ profile, syllabus, materials }`
+
+All errors return JSON: `{ "error": "...", "details": [...] }`.
