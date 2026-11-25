@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
+import AuthScreen from "./components/AuthScreen";
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import WorkspaceSwitcher from "./components/WorkspaceSwitcher";
 import Overview from "./pages/Overview";
 import Syllabus from "./pages/Syllabus";
@@ -33,6 +35,27 @@ export default function App() {
     }
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured()) {
+      setAuthLoading(false);
+      return;
+    }
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setAuthLoading(false);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      setSession(newSession);
+    });
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  const handleLogout = async () => {
+    if (supabase) await supabase.auth.signOut();
+  };
 
   const toggleTheme = () => {
     setTheme((t) => {
@@ -52,6 +75,20 @@ export default function App() {
   };
 
   const Page = PAGES[active] || Overview;
+
+  if (authLoading) {
+    return <div className={`app theme-${theme}`}><main className="content">Loading authentication...</main></div>;
+  }
+
+  if (isSupabaseConfigured() && !session) {
+    return (
+      <div className={`app theme-${theme}`}>
+        <main className="content">
+          <AuthScreen />
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className={`app theme-${theme}`}>
