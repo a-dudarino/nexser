@@ -3,18 +3,17 @@ import Sidebar from "./components/Sidebar";
 import WorkspaceSwitcher from "./components/WorkspaceSwitcher";
 import Overview from "./pages/Overview";
 import Syllabus from "./pages/Syllabus";
-import Planner from "./pages/Planner";
 import Tutor from "./pages/Tutor";
-import ExpressionMirror from "./pages/ExpressionMirror";
+import Meditation from "./pages/Meditation";
+import Yoga from "./pages/Yoga";
 import "./index.css";
 
 const PAGES = {
   overview: Overview,
   syllabus: Syllabus,
-  planner: Planner,
   tutor: Tutor,
-  progress: Progress,
-  expression: ExpressionMirror,
+  meditation: Meditation,
+  yoga: Yoga,
 };
 
 export default function App() {

@@ -2,10 +2,9 @@ export default function Sidebar({ active, onSelect, theme, onToggleTheme, open, 
   const items = [
     { id: "overview", label: "Overview" },
     { id: "syllabus", label: "My Syllabus" },
-    { id: "planner", label: "Study Planner" },
     { id: "tutor", label: "AI Tutor" },
-    { id: "progress", label: "Progress" },
-    { id: "expression", label: "Expression Mirror" },
+    { id: "meditation", label: "Meditation" },
+    { id: "yoga", label: "Yoga" },
   ];
 
   return (

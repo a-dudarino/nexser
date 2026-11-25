@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import multer from "multer";
+import mammoth from "mammoth";
 import { generate, checkLlmHealth } from "./services/llm.js";
 import { extractPdf } from "./services/pdf.js";
 import { extractSyllabusStructure } from "./services/syllabusStructure.js";
@@ -29,6 +30,8 @@ app.use(express.json({ limit: "10kb" }));
 const store = {
   profile: { name: null, level: null, goals: [] },
   syllabus: null,
+  syllabuses: [],
+  subjects: [],
   materials: [],
 };
 
@@ -105,40 +108,124 @@ app.post("/api/syllabus/upload", upload.single("file"), async (req, res) => {
   if (!req.file) {
     return sendError(res, 400, "invalid_request", ["file is required"]);
   }
-  if (req.file.mimetype !== "application/pdf") {
+
+  const allowed = {
+    "application/pdf": "pdf",
+    "text/plain": "txt",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  };
+  const kind = allowed[req.file.mimetype];
+  if (!kind) {
     return sendError(res, 400, "invalid_request", ["unsupported file type"]);
   }
 
   try {
-    const extracted = await extractPdf(req.file.buffer);
+    let extracted;
+    if (kind === "pdf") {
+      extracted = await extractPdf(req.file.buffer);
+    } else if (kind === "txt") {
+      const text = req.file.buffer.toString("utf8");
+      if (text.trim().length === 0) {
+        return sendError(res, 422, "no_extractable_text", ["The text file is empty"]);
+      }
+      extracted = {
+        pageCount: 1,
+        charCount: text.length,
+        text,
+        pages: [{ pageNumber: 1, text }],
+      };
+    } else {
+      const result = await mammoth.extractRawText({ buffer: req.file.buffer });
+      const text = result.value || "";
+      if (text.trim().length === 0) {
+        return sendError(res, 422, "no_extractable_text", ["The DOCX file contains no extractable text"]);
+      }
+      extracted = {
+        pageCount: 1,
+        charCount: text.length,
+        text,
+        pages: [{ pageNumber: 1, text }],
+      };
+    }
+
     const syllabus = {
       syllabusId: `syllabus-${Date.now()}`,
       title: req.file.originalname,
+      type: kind,
       pageCount: extracted.pageCount,
       charCount: extracted.charCount,
       topics: [],
       text: extracted.text,
       pages: extracted.pages,
+      subjectId: req.body?.subjectId || null,
     };
+    store.syllabuses.push(syllabus);
     store.syllabus = syllabus;
+
+    if (syllabus.subjectId) {
+      const subject = store.subjects.find((item) => item.id === syllabus.subjectId);
+      if (subject && !subject.fileIds.includes(syllabus.syllabusId)) {
+        subject.fileIds.push(syllabus.syllabusId);
+      }
+    }
+
     res.json({
       syllabusId: syllabus.syllabusId,
       title: syllabus.title,
+      type: syllabus.type,
       pageCount: syllabus.pageCount,
       charCount: syllabus.charCount,
       topics: syllabus.topics,
+      subjectId: syllabus.subjectId,
     });
   } catch (error) {
     if (error.message === "no_extractable_text") {
-      return sendError(res, 422, "no_extractable_text", [
-        "OCR is not supported yet; the PDF contains no extractable text",
-      ]);
+      return sendError(res, 422, "no_extractable_text", ["OCR is not supported yet; the file contains no extractable text"]);
     }
     if (error.message === "password_protected_pdf") {
       return sendError(res, 400, "password_protected_pdf");
     }
-    return sendError(res, 400, "invalid_pdf");
+    return sendError(res, 400, "invalid_file");
   }
+});
+
+app.get("/api/subjects", (req, res) => {
+  res.json({ subjects: store.subjects });
+});
+
+app.post("/api/subjects", (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  if (!name) return sendError(res, 400, "invalid_request", ["name is required"]);
+  const subject = { id: `subject-${Date.now()}`, name, fileIds: [] };
+  store.subjects.push(subject);
+  res.status(201).json(subject);
+});
+
+app.put("/api/subjects/:id", (req, res) => {
+  const subject = store.subjects.find((item) => item.id === req.params.id);
+  if (!subject) return sendError(res, 404, "subject_not_found");
+  const name = String(req.body?.name || "").trim();
+  if (!name) return sendError(res, 400, "invalid_request", ["name is required"]);
+  subject.name = name;
+  res.json(subject);
+});
+
+app.delete("/api/subjects/:id", (req, res) => {
+  const index = store.subjects.findIndex((item) => item.id === req.params.id);
+  if (index === -1) return sendError(res, 404, "subject_not_found");
+  store.subjects.splice(index, 1);
+  res.status(204).send();
+});
+
+app.post("/api/subjects/:id/files", (req, res) => {
+  const subject = store.subjects.find((item) => item.id === req.params.id);
+  if (!subject) return sendError(res, 404, "subject_not_found");
+  const syllabusId = req.body?.syllabusId;
+  const syllabus = store.syllabuses.find((item) => item.id === syllabusId);
+  if (!syllabus) return sendError(res, 404, "syllabus_not_found");
+  if (!subject.fileIds.includes(syllabusId)) subject.fileIds.push(syllabusId);
+  syllabus.subjectId = subject.id;
+  res.json({ subject, syllabusId });
 });
 
 let syllabusExtractionInProgress = false;
@@ -210,14 +297,27 @@ app.get("/api/context", (req, res) => {
     ? {
         syllabusId: store.syllabus.syllabusId,
         title: store.syllabus.title,
+        type: store.syllabus.type,
         pageCount: store.syllabus.pageCount,
         charCount: store.syllabus.charCount,
         topics: store.syllabus.topics,
+        structure: store.syllabus.structure || null,
+        reviewStatus: store.syllabus.reviewStatus || null,
       }
     : null;
   res.json({
     profile: store.profile,
     syllabus,
+    syllabuses: store.syllabuses.map((item) => ({
+      syllabusId: item.syllabusId,
+      title: item.title,
+      type: item.type,
+      pageCount: item.pageCount,
+      charCount: item.charCount,
+      subjectId: item.subjectId,
+      reviewStatus: item.reviewStatus || null,
+    })),
+    subjects: store.subjects,
     materials: store.materials,
   });
 });
