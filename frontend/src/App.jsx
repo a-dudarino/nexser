@@ -1,21 +1,26 @@
 import { useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import AuthScreen from "./components/AuthScreen";
+import ResetPassword from "./components/ResetPassword";
+import VerificationScreen from "./components/VerificationScreen";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import WorkspaceSwitcher from "./components/WorkspaceSwitcher";
+import LandingPage from "./pages/LandingPage";
 import Overview from "./pages/Overview";
-import Syllabus from "./pages/Syllabus";
-import Tutor from "./pages/Tutor";
+import StressRelief from "./pages/StressRelief";
+import Tasks from "./pages/Tasks";
 import Meditation from "./pages/Meditation";
 import Yoga from "./pages/Yoga";
+import Profile from "./pages/Profile";
 import "./index.css";
 
 const PAGES = {
   overview: Overview,
-  syllabus: Syllabus,
-  tutor: Tutor,
+  stressrelief: StressRelief,
+  tasks: Tasks,
   meditation: Meditation,
   yoga: Yoga,
+  profile: Profile,
 };
 
 export default function App() {
@@ -36,25 +41,43 @@ export default function App() {
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [session, setSession] = useState(null);
+  const [guest, setGuest] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
+  const [authView, setAuthView] = useState(() => {
+    try {
+      return localStorage.getItem("solace-pending-verification-email") ? "verify" : "landing";
+    } catch {
+      return "landing";
+    }
+  });
 
   useEffect(() => {
     if (!isSupabaseConfigured()) {
       setAuthLoading(false);
       return;
     }
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) console.error(error);
+      setSession(data?.session ?? null);
+      if (data?.session?.user?.email_confirmed_at) {
+        try { localStorage.removeItem("solace-pending-verification-email"); } catch {}
+      }
       setAuthLoading(false);
+    }).catch(() => setAuthLoading(false));
+    const { data: listener } = supabase.auth.onAuthStateChange((event, newSession) => {
+      setSession(newSession ?? null);
+      if (event === "PASSWORD_RECOVERY") setAuthView("reset");
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-    });
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      try { listener?.subscription?.unsubscribe(); } catch {}
+    };
   }, []);
 
   const handleLogout = async () => {
-    if (supabase) await supabase.auth.signOut();
+    if (supabase && session) await supabase.auth.signOut();
+    setSession(null);
+    setGuest(false);
+    setAuthView("landing");
   };
 
   const toggleTheme = () => {
@@ -80,14 +103,20 @@ export default function App() {
     return <div className={`app theme-${theme}`}><main className="content">Loading authentication...</main></div>;
   }
 
-  if (isSupabaseConfigured() && !session) {
-    return (
-      <div className={`app theme-${theme}`}>
-        <main className="content">
-          <AuthScreen />
-        </main>
-      </div>
-    );
+  if (authView === "reset") {
+    return <ResetPassword onDone={() => { supabase?.auth.signOut(); setSession(null); setGuest(false); setAuthView("login"); }} />;
+  }
+
+  if (!session && !guest) {
+    if (authView === "login") return <AuthScreen initialMode="login" onPendingVerification={() => setAuthView("verify")} onGuest={() => setGuest(true)} />;
+    if (authView === "signup") return <AuthScreen initialMode="signup" onPendingVerification={() => setAuthView("verify")} onGuest={() => setGuest(true)} />;
+    if (authView === "verify") return <VerificationScreen onBack={() => setAuthView("landing")} />;
+    if (authView === "reset") return <ResetPassword onDone={() => setAuthView("login")} />;
+    return <LandingPage onGetStarted={() => setAuthView("signup")} onSignIn={() => setAuthView("login")} />;
+  }
+
+  if (session && session.user && !session.user.email_confirmed_at) {
+    return <VerificationScreen onBack={() => setAuthView("landing")} />;
   }
 
   return (
@@ -112,14 +141,17 @@ export default function App() {
           >
             ☰
           </button>
-          <div className="topbar-title">NEXSER</div>
-          <WorkspaceSwitcher mode={mode} onChange={changeMode} />
+          <div className="topbar-title">AQUA</div>
           <button className="theme-toggle" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === "light" ? "Dark" : "Light"}
           </button>
+          {isSupabaseConfigured() && session && (
+            <button className="btn btn-ghost" onClick={handleLogout}>Logout</button>
+          )}
+          <button className="btn btn-ghost" onClick={() => setActive("profile")}>Profile</button>
         </header>
         <main className="content">
-          <Page />
+          <Page onNavigate={setActive} storageKey={guest ? "prana-tasks-guest" : session?.user?.id ? `prana-tasks-${session.user.id}` : "prana-tasks"} onLogout={handleLogout} />
         </main>
       </div>
     </div>

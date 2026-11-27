@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import VinylPlayer from "../components/VinylPlayer";
 
 const SESSIONS = [
-  { id: "breath", title: "Breathing reset", minutes: 3 },
-  { id: "focus", title: "Focus meditation", minutes: 5 },
-  { id: "calm", title: "Calm body scan", minutes: 8 },
+  { id: "breath", title: "Breathing meditation", minutes: 3, instruction: "Follow the inhale/exhale circle." },
+  { id: "mindfulness", title: "Mindfulness", minutes: 5, instruction: "Notice thoughts without judgment." },
+  { id: "body", title: "Body awareness", minutes: 8, instruction: "Scan from head to toe." },
+  { id: "relax", title: "Short relaxation", minutes: 3, instruction: "Let go of tension." },
+  { id: "quiet", title: "Guided quiet time", minutes: 10, instruction: "Sit in silence." },
 ];
 
 const INHALE_SECONDS = 4;
@@ -186,6 +189,7 @@ export default function Meditation() {
           </label>
         </div>
       </div>
+      <VinylPlayer />
     </section>
   );
 }

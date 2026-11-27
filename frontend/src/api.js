@@ -6,11 +6,13 @@ export async function checkHealth() {
   return response.json();
 }
 
-export async function requestTutor({ message, mode = "study", context = null }) {
+export async function requestTutor({ message, mode = "study", context = null, history = null }) {
+  let personalisation = null;
+  try { personalisation = JSON.parse(localStorage.getItem("prana-prefs") || "null"); } catch {}
   const response = await fetch(`${API_URL}/api/tutor`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, mode, context }),
+    body: JSON.stringify({ message, mode, context, history, personalisation }),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();

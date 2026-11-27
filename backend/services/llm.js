@@ -14,9 +14,10 @@ export async function generate({ system, messages = [], temperature = 0.4, maxTo
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: OLLAMA_MODEL,
-          stream: false,
-          format,
+           model: OLLAMA_MODEL,
+           stream: false,
+           keep_alive: "10m",
+           format,
           messages: [{ role: "system", content: system }, ...messages],
           options: { temperature, num_predict: maxTokens },
         }),

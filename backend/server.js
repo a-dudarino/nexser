@@ -4,7 +4,7 @@ import multer from "multer";
 import mammoth from "mammoth";
 import { generate, checkLlmHealth } from "./services/llm.js";
 import { extractPdf } from "./services/pdf.js";
-import { extractSyllabusStructure } from "./services/syllabusStructure.js";
+import { createClient } from "@supabase/supabase-js";
 import {
   registerDevice,
   heartbeat,
@@ -24,7 +24,22 @@ const upload = multer({
 });
 
 app.use(cors({ origin: FRONTEND_URL, credentials: false }));
-app.use(express.json({ limit: "10kb" }));
+app.use(express.json());
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabaseAdmin = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
+  : null;
+
+async function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token || !supabaseAdmin) return res.status(401).json({ error: "unauthorized" });
+  const { data, error } = await supabaseAdmin.auth.getUser(token);
+  if (error || !data?.user) return res.status(401).json({ error: "unauthorized" });
+  req.user = data.user;
+  next();
+}
 
 // Temporary in-memory storage for Stage 1 only.
 const store = {
@@ -48,12 +63,11 @@ function validateTutor(body) {
   } else if (body.message.length > 4000) {
     details.push("message must be 4000 characters or fewer");
   }
-  if (body?.mode !== "study" && body?.mode !== "chat") {
-    details.push('mode must be "study" or "chat"');
+  if (body?.mode !== "study" && body?.mode !== "chat" && body?.mode !== "stress") {
+    details.push('mode must be "study", "chat", or "stress"');
   }
-  if (body?.context != null && typeof body.context !== "object") {
-    details.push("context must be an object or null");
-  }
+  if (body?.history != null && !Array.isArray(body.history)) details.push("history must be an array");
+  if (body?.personalisation != null && typeof body.personalisation !== "object") details.push("personalisation must be an object");
   return details;
 }
 
@@ -69,7 +83,9 @@ const SYSTEM_PROMPTS = {
   study:
     "You are NEXSER in Study Mode, a patient and effective study coach. Explain concepts at the student's level, break difficult topics into clear steps, and use hints and questions to encourage understanding. Generate practice questions when asked. Check answers and explain mistakes constructively. Never claim to know the student's syllabus or textbook unless that material is explicitly provided. If material is missing, say so and ask for it.",
   chat:
-    "You are NEXSER in Chat Mode, a flexible learning assistant. Support natural conversation, explain ideas, answer questions, and brainstorm. Avoid forcing every conversation into a lesson structure. Maintain a natural, helpful tone.",
+    "You are PRANA, a concise Yoga companion. Answer in 30-60 words. Yoga instructions: max 4 short steps. Give answer first. No long intros, no generic motivation, no repeated safety disclaimers. Adapt to user level. Never invent camera assessments or medical benefits.",
+  stress:
+    "You are PRANA, a concise stress-relief companion. Answer in 30-60 words. One practical suggestion at a time. Give answer first. No long intros, no generic motivation. Maintain context. Do not diagnose.",
 };
 
 app.get("/api/llm/health", async (req, res) => {
@@ -81,13 +97,21 @@ app.post("/api/tutor", async (req, res) => {
   const details = validateTutor(req.body || {});
   if (details.length) return sendError(res, 400, "invalid_request", details);
 
-  try {
-    const reply = await generate({
-      system: SYSTEM_PROMPTS[req.body.mode],
-      messages: [{ role: "user", content: req.body.message }],
-      temperature: req.body.mode === "study" ? 0.3 : 0.6,
-      maxTokens: 700,
-    });
+    const history = Array.isArray(req.body.history) ? req.body.history.slice(-6) : [];
+    const baseSystem = SYSTEM_PROMPTS[req.body.mode];
+    const p = req.body.personalisation || {};
+    const layer = [];
+    if (p.customInstructions) layer.push(`User preferences: ${String(p.customInstructions).slice(0,500)}`);
+    if (p.style) layer.push(`Response style: ${p.style}`);
+    if (p.length) layer.push(`Response length: ${p.length}`);
+    const system = layer.length ? `${baseSystem}\n${layer.join("\n")}` : baseSystem;
+    try {
+      const reply = await generate({
+        system,
+        messages: [...history, { role: "user", content: req.body.message }],
+        temperature: req.body.mode === "study" ? 0.3 : 0.6,
+        maxTokens: 120,
+      });
     res.json({
       reply,
       mode: req.body.mode,
@@ -382,6 +406,70 @@ app.post("/api/robot/commands/:id/ack", (req, res) => {
   res.json({ status: "acknowledged" });
 });
 
+// Protected tasks endpoints (user identity from verified JWT)
+app.get("/api/tasks", requireAuth, async (req, res) => {
+  const { data, error } = await supabaseAdmin.from("tasks").select("*").eq("user_id", req.user.id);
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.json({ tasks: data });
+});
+
+app.post("/api/tasks", requireAuth, async (req, res) => {
+  const { title, priority, due_date, subtasks } = req.body || {};
+  if (!title) return res.status(400).json({ error: "invalid_request" });
+  const { data, error } = await supabaseAdmin.from("tasks").insert({
+    user_id: req.user.id,
+    title,
+    priority: priority || "medium",
+    due_date: due_date || null,
+    subtasks: subtasks || [],
+  }).select().single();
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.status(201).json(data);
+});
+
+app.patch("/api/tasks/:id", requireAuth, async (req, res) => {
+  const updates = { ...req.body };
+  delete updates.user_id;
+  const { data, error } = await supabaseAdmin.from("tasks").update(updates).eq("id", req.params.id).eq("user_id", req.user.id).select().single();
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.json(data);
+});
+
+app.delete("/api/tasks/:id", requireAuth, async (req, res) => {
+  const { error } = await supabaseAdmin.from("tasks").delete().eq("id", req.params.id).eq("user_id", req.user.id);
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.status(204).send();
+});
+
+// Conversations endpoints
+app.get("/api/conversations", requireAuth, async (req, res) => {
+  const { data, error } = await supabaseAdmin.from("conversations").select("*").eq("user_id", req.user.id).order("updated_at", { ascending: false });
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.json({ conversations: data });
+});
+
+app.post("/api/conversations", requireAuth, async (req, res) => {
+  const { mode, title, messages } = req.body || {};
+  if (mode !== "stress" && mode !== "yoga") return res.status(400).json({ error: "invalid_mode" });
+  const { data, error } = await supabaseAdmin.from("conversations").insert({ user_id: req.user.id, mode, title: title || "New conversation", messages: messages || [] }).select().single();
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.status(201).json(data);
+});
+
+app.patch("/api/conversations/:id", requireAuth, async (req, res) => {
+  const updates = { ...req.body };
+  delete updates.user_id;
+  updates.updated_at = new Date().toISOString();
+  const { data, error } = await supabaseAdmin.from("conversations").update(updates).eq("id", req.params.id).eq("user_id", req.user.id).select().single();
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.json(data);
+});
+
+app.delete("/api/conversations/:id", requireAuth, async (req, res) => {
+  const { error } = await supabaseAdmin.from("conversations").delete().eq("id", req.params.id).eq("user_id", req.user.id);
+  if (error) return res.status(500).json({ error: "db_error" });
+  res.status(204).send();
+});
 app.listen(PORT, () => {
   console.log(`NEXSER backend running on http://localhost:${PORT}`);
   console.log(`CORS enabled for: ${FRONTEND_URL}`);

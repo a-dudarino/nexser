@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 
-export default function AuthScreen() {
-  const [mode, setMode] = useState("login");
+export default function AuthScreen({ initialMode = "login", onPendingVerification, onGuest }) {
+  const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
@@ -13,21 +13,46 @@ export default function AuthScreen() {
       <section className="card">
         <h1 className="page-title">Authentication not configured</h1>
         <p className="card-text">
-          Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env to enable sign-up and login.
+          Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in frontend/.env to enable sign-up and login.
         </p>
       </section>
     );
   }
 
+  const [forgot, setForgot] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+
+  const sendReset = async () => {
+    if (!email) { setMessage("Enter your email first."); return; }
+    setLoading(true); setMessage("");
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
+      if (error) throw error;
+      setResetSent(true);
+      setMessage("Password reset email sent.");
+    } catch (err) {
+      setMessage(err.message || "Failed to send reset email.");
+    } finally {
+      setLoading(false);
+    }
+  };
   const submit = async (event) => {
     event.preventDefault();
     setLoading(true);
     setMessage("");
     try {
       if (mode === "signup") {
-        const { error } = await supabase.auth.signUp({ email, password });
+        const { data, error } = await supabase.auth.signUp({ email, password });
         if (error) throw error;
-        setMessage("Check your email to confirm your account.");
+        if (!data.session) {
+          try {
+            localStorage.setItem("solace-pending-verification-email", email);
+          } catch {}
+          onPendingVerification?.(email);
+          setMessage("Check your email to confirm your account.");
+        } else {
+          setMessage("Account created.");
+        }
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
@@ -53,9 +78,22 @@ export default function AuthScreen() {
         </div>
       </form>
       {message && <p className="card-text" style={{ marginTop: "12px" }}>{message}</p>}
+      {mode === "login" && (
+        <button className="btn btn-ghost" style={{ marginTop: "8px" }} onClick={sendReset} disabled={loading}>
+          Forgot password?
+        </button>
+      )}
       <button className="btn btn-ghost" style={{ marginTop: "12px" }} onClick={() => setMode(mode === "login" ? "signup" : "login")}>
         {mode === "login" ? "Need an account? Sign up" : "Already have an account? Login"}
       </button>
+      {onGuest && (
+        <button className="btn btn-ghost" style={{ marginTop: "8px" }} onClick={onGuest}>
+          Continue as Guest
+        </button>
+      )}
+      <p className="card-text" style={{ marginTop: "12px", fontSize: "12px" }}>
+        Guest data is stored locally and may be lost if browser data is cleared.
+      </p>
     </section>
   );
 }
